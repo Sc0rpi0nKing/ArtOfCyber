@@ -1,0 +1,86 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String   @id @default(uuid())
+  linkedInSub       String   @unique // "sub" claim from LinkedIn OpenID Connect
+  name              String
+  email             String?
+  profileImageUrl   String?
+
+  // OAuth tokens are stored encrypted (see services/crypto.service.js)
+  accessTokenEnc    String
+  refreshTokenEnc   String?
+  accessTokenExpAt  DateTime
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  posts             Post[]
+  conversations     Conversation[]
+}
+
+// status: DRAFT | SCHEDULED | PUBLISHED | FAILED (SQLite has no native enum type)
+model Post {
+  id               String     @id @default(uuid())
+  userId           String
+  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  content          String
+  linkUrl          String?
+  imagePath         String?    // local path to uploaded image, uploaded to LinkedIn at publish time
+  visibility       String     @default("PUBLIC") // PUBLIC | CONNECTIONS
+
+  status           String     @default("DRAFT")
+  scheduledAt      DateTime?
+  publishedAt      DateTime?
+  linkedInPostUrn  String?
+  errorMessage     String?
+
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@index([userId, status])
+  @@index([scheduledAt])
+}
+
+model Conversation {
+  id                      String   @id @default(uuid())
+  userId                  String
+  user                    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  linkedInConversationUrn String   @unique
+  participantName         String
+  participantUrn          String?
+  lastMessageAt           DateTime?
+  lastSyncedAt            DateTime?
+
+  createdAt               DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  messages                Message[]
+}
+
+// direction: INBOUND | OUTBOUND (SQLite has no native enum type)
+model Message {
+  id                  String           @id @default(uuid())
+  conversationId      String
+  conversation        Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  linkedInMessageUrn  String?          @unique
+  direction           String
+  body                String
+  sentAt              DateTime         @default(now())
+  status              String           @default("SENT") // SENT | FAILED | PENDING
+  errorMessage        String?
+
+  createdAt           DateTime         @default(now())
+
+  @@index([conversationId, sentAt])
+}
