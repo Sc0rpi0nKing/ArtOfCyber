@@ -1,4 +1,4 @@
-# Prompt: RiskVantis UI refresh (Horizon theme, buttons, filters, Risk Board and Rows views)
+# Prompt: RiskVantis UI refresh (Horizon theme, buttons, filters, Risk Board and Rows views, control bow-tie)
 
 Paste everything below the line into Claude Code, run from the root of the RiskVantis repository.
 
@@ -228,6 +228,93 @@ Route: the existing risk list with `?view=rows`.
      - An "Open in risk graph" link in the section header, if a graph or lineage view exists.
 - **Below the table:** one muted line explaining the tolerance bar, e.g. "Shaded area is the scenario's tolerance; the dot is its expected annual loss."
 
+## 6b. Controls module: bow-tie (barrier) view on the control record
+
+Show where a control sits as a barrier in each risk it protects. The same bow-tie component also powers the risk's "How the loss happens" section in 6, drawn there with no control highlighted.
+
+### Data structure
+
+Store bow-ties as references to existing records. If the app has no such tables, propose a migration in your plan and wait for approval.
+
+```ts
+type BarrierStatus = "effective" | "partial" | "ineffective" | "missing";
+
+interface BowTie {
+  riskId: string;            // the top event belongs to one risk
+  topEvent: string;          // e.g. "Supplier account used for unauthorised production access"
+  threats: ThreatLine[];     // left side, ordered
+  consequences: ConsequenceLine[]; // right side, ordered
+}
+
+interface ThreatLine {
+  id: string;
+  label: string;             // cause, e.g. "Stolen supplier credentials"
+  barriers: BarrierRef[];    // preventive barriers, in order from threat to top event
+}
+
+interface ConsequenceLine {
+  id: string;
+  label: string;             // e.g. "Customer data breach"
+  barriers: BarrierRef[];    // mitigating barriers, in order from top event to consequence
+}
+
+interface BarrierRef {
+  controlId: string | null;  // null = a planned or missing barrier with no control yet
+  label: string;             // control name, or the planned barrier's name
+  status: BarrierStatus;     // derived from the control's latest test; "missing" when controlId is null
+  coverage?: number;         // 0–100, shown as "Partial · 68%"
+}
+
+interface EscalationFactor {  // something that weakens a barrier
+  id: string;
+  controlId: string;         // the barrier it weakens
+  label: string;             // e.g. "Legacy VPN clients that cannot do MFA"
+  detail?: string;
+  guardControlId: string | null; // control that keeps the factor in check
+  guardStatus: BarrierStatus;
+}
+```
+
+A control can appear in many risks' bow-ties, and more than once in one bow-tie (on several threat lines). Each appearance is a separate `BarrierRef`. Nothing is duplicated, because they all point to the same `controlId`.
+
+### Control record page layout
+
+1. **Header:** the standard page header from section 2.
+   - Eyebrow "INTERNAL CONTROL · {id}", then the control name as the headline.
+   - A one-sentence summary, e.g. "Partially effective: it covers 68% of supplier logins. It is a barrier in three risks, twice in the one shown below."
+   - Actions: secondary "Edit control", primary "Record test result".
+2. **Fact strip:** a `<dl>` grid between two 1px `--rv-border` rules: barrier type (preventive / mitigating, automated / manual), effectiveness (coloured), owner, last test (date and passed/sampled), next test, frameworks.
+3. **"Where this control sits":**
+   - A SegmentedControl listing every risk whose bow-tie contains this control. Selecting one updates `?risk=`.
+   - A legend: this control, threat lines it guards, other lines, and the three status colours.
+   - The diagram, described below.
+   - A caption: "Read left to right: each threat must get past every barrier on its line to cause the top event; barriers on the right limit the damage." Add a sentence naming any threat line with no working barrier.
+4. **Two columns below a rule:**
+   - **"What weakens this barrier":** escalation factors, each with its guard control and that control's status.
+   - **"If this barrier fails":** a table of each linked risk, with residual `from → to` (danger) and change in expected loss. Compute it from the existing scoring or simulation service with this control set to failed. If the backend can't do this, show "Impact model not available" and list it as missing.
+   - Under the table: links to open findings, tasks, the KRI and test history for this control.
+
+### Diagram rendering
+
+- **Columns, left to right:** Threats → preventive barriers (as many sub-columns as the longest threat line) → Top event → mitigating barriers → Consequences. Each column has a 12px uppercase muted header.
+- **Cards:**
+  - Threat and consequence: bg `--rv-surface-muted`, 1px `--rv-border`.
+  - Barrier: white, 1px `--rv-border`, with the name (600) and the status line (12/600, status colour).
+  - Missing barrier: 1px dashed `--rv-danger` border with a "Missing" label.
+  - The control being viewed: bg `--rv-accent-tint`, 2px `--rv-accent` border, bold name.
+  - Top event: bg `--rv-ink`, white text, small "RISK EVENT · {riskId}" label in `#C9D4E3`, vertically centred on the threat rows.
+  - Barrier and threat cards are about 132–144 × 64px with a 48px gap between columns and 96px between rows.
+- **Connectors:**
+  - Orthogonal lines with arrowheads: straight along each row, bending in the column gap to reach the top event, which they join at distinct points on its left and right edges.
+  - Threat lines that pass through the viewed control are drawn in `--rv-accent`, all others in `#8C96A6`. Lines never cross a card.
+  - Use SVG or a lightweight layout helper that's already in the project. Ask before adding a graph library.
+- **Behaviour:**
+  - Clicking a barrier opens that control.
+  - Hovering or focusing a card highlights its whole line.
+  - Every card is focusable, with an `aria-label` like "Vendor MFA, preventive barrier on line 'Stolen supplier credentials', partial, 68%".
+  - Below 900px, render the bow-tie as a nested list (threat → barriers → event → barriers → consequence) instead of the diagram.
+- **Empty state:** if no bow-tie data exists for the selected risk, show "This control is linked to {risk} but its position in the bow-tie hasn't been mapped" with a secondary "Map bow-tie" button for editors.
+
 ## 7. Verify
 
 - Run lint, typecheck and the existing tests. Fix anything you broke.
@@ -237,6 +324,7 @@ Route: the existing risk list with `?view=rows`.
   - expand/collapse with `aria-expanded` and the `?expanded=` deep link
   - the headline sentence computations, including empty and unquantified data
   - late-card logic on the board
+  - the bow-tie layout from fixture data: a control appearing on two lines is highlighted twice, missing barriers render dashed, and the list fallback appears below 900px
 - If the project has Storybook or visual tests, add stories for Button (all variants × states × sizes), FilterBar, a Board card and an expanded row.
 - Start the app and check both views at 1440px and 390px wide. Look at keyboard focus order and contrast. Take screenshots if the tooling allows.
 
